@@ -33,11 +33,11 @@
     "typescript": "^5.8.3"
   },
   "optionalDependencies": {
-    "@sayansutradhar1/lamp-app-win32-x64": "^0.2.0",
-    "@sayansutradhar1/lamp-app-linux-x64": "^0.2.0",
-    "@sayansutradhar1/lamp-app-linux-arm64": "^0.2.0",
-    "@sayansutradhar1/lamp-app-darwin-arm64": "^0.2.0",
-    "@sayansutradhar1/lamp-app-darwin-x64": "^0.2.0"
+    "@sayansutradhar1/lamp-app-win32-x64": "^0.5.1",
+    "@sayansutradhar1/lamp-app-linux-x64": "^0.5.1",
+    "@sayansutradhar1/lamp-app-linux-arm64": "^0.5.1",
+    "@sayansutradhar1/lamp-app-darwin-arm64": "^0.5.1",
+    "@sayansutradhar1/lamp-app-darwin-x64": "^0.5.1"
   },
   "engines": {
     "node": ">=22.18.0"
