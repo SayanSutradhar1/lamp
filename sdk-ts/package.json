@@ -1,6 +1,6 @@
 {
   "name": "lamp-app",
-  "version": "0.4.2",
+  "version": "0.5.1",
   "description": "Server-side contract SDK for the Lamp native C++ binary backend runtime (use lamp-client for client contracts)",
   "type": "module",
   "main": "./dist/src/index.js",
@@ -9,6 +9,10 @@
     ".": {
       "types": "./dist/src/index.d.ts",
       "default": "./dist/src/index.js"
+    },
+    "./db/mongo": {
+      "types": "./dist/src/db/mongo.d.ts",
+      "default": "./dist/src/db/mongo.js"
     }
   },
   "bin": {

@@ -210,8 +210,123 @@ if (typeof globalThis.Lamp?.createLampRegistry !== "function" || typeof globalTh
 }
 `;
 
-function rewriteLampImports(js: string): string {
-  return js.replace(
+const LAMP_MONGO_RUNTIME_SHIM = `
+if (!globalThis.Lamp.__mongoOdm) {
+  const __m = () => globalThis.Lamp.mongo;
+  const __applyTf = (val, spec) => {
+    if (val === undefined || val === null || typeof spec !== "object" || spec === null) return val;
+    if (spec.type === String && typeof val === "string") {
+      if (spec.trim) val = val.trim();
+      if (spec.lowercase) val = val.toLowerCase();
+    }
+    return val;
+  };
+  class Schema {
+    constructor(definition, options = {}) {
+      this.definition = definition;
+      this.options = options;
+      this.indexes = [];
+      for (const [field, spec] of Object.entries(definition)) {
+        if (typeof spec === "object" && spec !== null && spec.unique) {
+          this.indexes.push({ keys: { [field]: 1 }, options: { unique: true, name: field + "_1" } });
+        }
+      }
+    }
+    index(keys, options) {
+      this.indexes.push({ keys, options });
+      return this;
+    }
+  }
+  const models = {};
+  function model(name, schema) {
+    if (models[name]) return models[name];
+    const lower = name.toLowerCase();
+    const col = schema.options.collection || (lower.endsWith("s") ? lower : lower + "s");
+    const m = {
+      modelName: name,
+      collectionName: col,
+      async syncIndexes() {
+        if (schema.indexes.length === 0) return;
+        const specs = schema.indexes.map((idx) => ({
+          key: idx.keys,
+          name: (idx.options && idx.options.name) || Object.keys(idx.keys).join("_") + "_1",
+          ...(idx.options || {}),
+        }));
+        await __m().createIndexes(col, specs);
+      },
+      async create(input) {
+        const doc = {};
+        for (const [field, spec] of Object.entries(schema.definition)) {
+          let val = input[field];
+          if (val === undefined && typeof spec === "object" && spec !== null && spec.default !== undefined) {
+            val = typeof spec.default === "function" ? spec.default() : spec.default;
+          }
+          val = __applyTf(val, spec);
+          if (val !== undefined) doc[field] = val;
+        }
+        if (schema.options.timestamps) {
+          const now = new Date();
+          doc.createdAt = now;
+          doc.updatedAt = now;
+        }
+        return await __m().insertOne(col, doc);
+      },
+      async findById(id) {
+        return await __m().findById(col, id);
+      },
+      find(filter = {}) {
+        let sortSpec = {};
+        let limitNum = 0;
+        const qb = {
+          sort(spec) { sortSpec = spec; return qb; },
+          limit(n) { limitNum = n; return qb; },
+          exec() { return __m().find(col, filter, sortSpec, limitNum); },
+          then(onfulfilled, onrejected) { return qb.exec().then(onfulfilled, onrejected); },
+        };
+        return qb;
+      },
+      async countDocuments(filter = {}) {
+        return await __m().countDocuments(col, filter);
+      },
+      async findByIdAndUpdate(id, update, options = {}) {
+        const rawSet = update && update.$set && typeof update.$set === "object" ? update.$set : update;
+        const setFields = {};
+        for (const [k, v] of Object.entries(rawSet || {})) {
+          if (v === undefined) continue;
+          const spec = schema.definition[k];
+          setFields[k] = spec ? __applyTf(v, spec) : v;
+        }
+        if (schema.options.timestamps) setFields.updatedAt = new Date();
+        const returnNew = options.returnDocument !== undefined ? options.returnDocument === "after" : (options.new ?? true);
+        return await __m().findByIdAndUpdate(col, id, setFields, returnNew);
+      },
+      async findByIdAndDelete(id) {
+        return await __m().findByIdAndDelete(col, id);
+      },
+    };
+    models[name] = m;
+    return m;
+  }
+  const connection = {
+    get readyState() { return __m() && __m().isConnected() ? 1 : 0; },
+    db: { dropDatabase: () => __m().dropDatabase() },
+  };
+  const odm = {
+    Schema,
+    model,
+    models,
+    connect: async (uri) => { await __m().connect(uri); return odm; },
+    disconnect: () => __m().disconnect(),
+    isValidObjectId: (id) => __m().isValidObjectId(id),
+    connection,
+  };
+  globalThis.Lamp.__mongoOdm = odm;
+}
+`;
+
+function rewriteLampImports(js: string): { code: string; usesMongo: boolean } {
+  let usesMongo = false;
+  let code = js.replace(
     /^\s*import\s+\{([^}]+)\}\s+from\s+["'](?:\.\.?\/[^"']*index\.(?:ts|js)|lamp(?:-app)?)["'];?\s*$/gm,
     (_full, imports: string) => {
       const cleaned = imports
@@ -223,6 +338,48 @@ function rewriteLampImports(js: string): string {
       return cleaned.length > 0 ? `const { ${cleaned} } = globalThis.Lamp;` : "";
     }
   );
+
+  // Rewrite lamp-app/db/mongo or lamp/db/mongo imports
+  code = code.replace(
+    /^\s*import\s+([a-zA-Z0-9_$]+)\s*,\s*\{([^}]+)\}\s+from\s+["']lamp(?:-app)?\/db\/mongo["'];?\s*$/gm,
+    (_full, defName: string, named: string) => {
+      usesMongo = true;
+      const cleaned = named
+        .split(",")
+        .map((p) => p.trim())
+        .filter((p) => p.length > 0 && !p.startsWith("type "))
+        .map((p) => p.replace(/\s+as\s+/g, ": "))
+        .join(", ");
+      const lines = [`const ${defName} = globalThis.Lamp.__mongoOdm;`];
+      if (cleaned.length > 0) lines.push(`const { ${cleaned} } = globalThis.Lamp.__mongoOdm;`);
+      return lines.join("\n");
+    }
+  );
+  code = code.replace(
+    /^\s*import\s+([a-zA-Z0-9_$]+)\s+from\s+["']lamp(?:-app)?\/db\/mongo["'];?\s*$/gm,
+    (_full, defName: string) => {
+      usesMongo = true;
+      return `const ${defName} = globalThis.Lamp.__mongoOdm;`;
+    }
+  );
+  code = code.replace(
+    /^\s*import\s+\{([^}]+)\}\s+from\s+["']lamp(?:-app)?\/db\/mongo["'];?\s*$/gm,
+    (_full, named: string) => {
+      usesMongo = true;
+      const cleaned = named
+        .split(",")
+        .map((p) => p.trim())
+        .filter((p) => p.length > 0 && !p.startsWith("type "))
+        .map((p) => p.replace(/\s+as\s+/g, ": "))
+        .join(", ");
+      return cleaned.length > 0 ? `const { ${cleaned} } = globalThis.Lamp.__mongoOdm;` : "";
+    }
+  );
+
+  // Compile-time sanitization: strip non-runnable node:* imports
+  code = code.replace(/^\s*import\s+(?:[\s\S]*?\s+from\s+)?["']node:[^"']+["'];?\s*$/gm, "");
+
+  return { code, usesMongo };
 }
 
 /**
@@ -232,8 +389,9 @@ function rewriteLampImports(js: string): string {
 export function prepareEntryForEmbeddedV8(source: string, filename: string): string {
   const isTs = /\.(ts|mts|cts)$/i.test(filename);
   const js = isTs ? stripTypeScriptTypes(source, { mode: "strip" }) : source;
-  const rewritten = rewriteLampImports(js);
-  return `(async () => {\n${LAMP_RUNTIME_SHIM}\n${rewritten}\n})()`;
+  const { code, usesMongo } = rewriteLampImports(js);
+  const mongoShim = usesMongo ? LAMP_MONGO_RUNTIME_SHIM : "";
+  return `(async () => {\n${LAMP_RUNTIME_SHIM}\n${mongoShim}\n${code}\n})()`;
 }
 
 function resolveRelativeModule(fromFile: string, specifier: string): string {
@@ -335,12 +493,15 @@ export function bundleEntryForEmbeddedV8(entryFilePath: string): string {
 
   collectDeps(absEntry);
 
+  let usesMongoAny = false;
   const chunks: string[] = [];
   for (const filePath of orderedFiles) {
     const src = fs.readFileSync(filePath, "utf8");
     const isTs = /\.(ts|mts|cts)$/i.test(filePath);
     const stripped = isTs ? stripTypeScriptTypes(src, { mode: "strip" }) : src;
-    let js = rewriteLampImports(stripped);
+    const rewritten = rewriteLampImports(stripped);
+    if (rewritten.usesMongo) usesMongoAny = true;
+    let js = rewritten.code;
 
     // Rewrite relative imports to destructure from __lamp_mod_<id>
     js = js.replace(
@@ -391,7 +552,8 @@ export function bundleEntryForEmbeddedV8(entryFilePath: string): string {
     }
   }
 
-  return `// @lamp-bundle\n(async () => {\n${LAMP_RUNTIME_SHIM}\n${chunks.join("\n\n")}\n})()\n`;
+  const mongoShim = usesMongoAny ? LAMP_MONGO_RUNTIME_SHIM : "";
+  return `// @lamp-bundle\n(async () => {\n${LAMP_RUNTIME_SHIM}\n${mongoShim}\n${chunks.join("\n\n")}\n})()\n`;
 }
 
 /**

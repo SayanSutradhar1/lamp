@@ -19,6 +19,7 @@ export {
 } from "./errors.ts";
 export { getNativeHostBridge, setNativeHostBridge } from "./native_bridge.ts";
 export { createLampRegistry, createLampRouter } from "./router.ts";
+export { sanitize, type SanitizeOptions } from "./sanitize.ts";
 export { s, validateWithSchema } from "./schema.ts";
 
 export type {

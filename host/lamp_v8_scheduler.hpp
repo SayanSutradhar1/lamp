@@ -26,6 +26,8 @@
 #include "core/dynamic_worker_pool.hpp"
 #include "core/origin_policy.hpp"
 #include "execution/async_execution_contract.hpp"
+#include "host/lamp_mongo_v8.hpp"
+#include "host/lamp_sanitizer.hpp"
 #include "serialization/serialization_value.hpp"
 #include "telemetry/telemetry_dispatcher.hpp"
 #include "transport/lamp_binary_protocol.hpp"
@@ -793,7 +795,40 @@ inline constexpr std::string_view kEmbeddedLampSdkBootstrapJs = R"JS(
     return router;
   }
 
-  globalThis.Lamp = { createLampApp, createLampRegistry, createLampRouter, createErrorHandler, s, LampError, isLampError };
+  async function sanitize(fn, options = {}) {
+    if (typeof fn !== "function") {
+      throw new LampError("sanitize(fn) requires a function", {
+        code: "INVALID_ARGUMENT",
+        identifier: "SANITIZE_INVALID_ARG",
+      });
+    }
+    if (
+      options &&
+      options.parallel === true &&
+      globalThis.__lampNativeBridge &&
+      typeof globalThis.__lampNativeBridge.runParallel === "function"
+    ) {
+      const results = globalThis.__lampNativeBridge.runParallel([
+        { fn: fn.toString(), inputJson: JSON.stringify(options.input ?? null) },
+      ]);
+      const raw = results && results[0] ? results[0] : "";
+      return raw.length > 0 ? JSON.parse(raw) : undefined;
+    }
+    try {
+      return await fn();
+    } finally {
+      if (
+        options &&
+        options.reclaimMemory === true &&
+        globalThis.__lampNativeBridge &&
+        typeof globalThis.__lampNativeBridge.sanitizeMemory === "function"
+      ) {
+        globalThis.__lampNativeBridge.sanitizeMemory();
+      }
+    }
+  }
+
+  globalThis.Lamp = { createLampApp, createLampRegistry, createLampRouter, createErrorHandler, s, LampError, isLampError, sanitize };
   globalThis.createLampApp = createLampApp;
   globalThis.createLampRegistry = createLampRegistry;
   globalThis.createLampRouter = createLampRouter;
@@ -801,6 +836,7 @@ inline constexpr std::string_view kEmbeddedLampSdkBootstrapJs = R"JS(
   globalThis.s = s;
   globalThis.LampError = LampError;
   globalThis.isLampError = isLampError;
+  globalThis.sanitize = sanitize;
   globalThis.__lampStopAllApps = async () => {
     for (const app of registeredApps) {
       await app.stop();
@@ -1559,6 +1595,21 @@ private:
                     origin_fn
                 );
             }
+            ::v8::Local<::v8::Function> sanitize_mem_fn;
+            if (::v8::Function::New(context, &LampV8RuntimeScheduler::OnSanitizeMemory, self_ext).ToLocal(&sanitize_mem_fn)) {
+                (void)bridge_val.As<::v8::Object>()->Set(
+                    context,
+                    ::v8::String::NewFromUtf8Literal(isolate, "sanitizeMemory"),
+                    sanitize_mem_fn
+                );
+            }
+        }
+    }
+
+    static void OnSanitizeMemory(const ::v8::FunctionCallbackInfo<::v8::Value>& info) {
+        auto* isolate = info.GetIsolate();
+        if (isolate) {
+            SanitizeV8Context(isolate, isolate->GetCurrentContext(), true);
         }
     }
 
@@ -1858,9 +1909,14 @@ private:
                 InstallConsoleAndParallel(isolate, context);
                 if (!EvalScript(isolate, context, kEmbeddedLampSdkBootstrapJs, "lamp-sdk-bootstrap.js", init_error)) {
                     init_error = "Lamp SDK bootstrap error: " + init_error;
-                } else if (!config_.script_source.empty() &&
-                           !EvalScript(isolate, context, config_.script_source, config_.script_name, init_error)) {
-                    init_error = "Entry script error (" + config_.script_name + "): " + init_error;
+                } else {
+                    mongo_v8::InstallMongoBindings(isolate, context, &mongo_client_);
+                    if (!config_.script_source.empty() &&
+                        !EvalScript(isolate, context, config_.script_source, config_.script_name, init_error)) {
+                        init_error = "Entry script error (" + config_.script_name + "): " + init_error;
+                    } else {
+                        SanitizeV8Context(isolate, context, true);
+                    }
                 }
             }
 
@@ -1936,6 +1992,7 @@ private:
                     "lamp-shutdown.js",
                     stop_err
                 );
+                mongo_client_.Disconnect();
                 v8_bridge.reset();
             }
         }
@@ -1949,6 +2006,7 @@ private:
     std::shared_ptr<telemetry::MetricsRegistry> metrics_;
     std::shared_ptr<telemetry::Tracer> tracer_;
     LampV8SchedulerConfig config_;
+    db::mongo::MongoClient mongo_client_;
     std::unique_ptr<detail::V8SubtaskIsolatePool> subtask_pool_;
     std::unique_ptr<core::DynamicWorkerPool> subtask_worker_pool_;
 
