@@ -49,6 +49,28 @@ test("scaffoldProject creates TypeScript + Node Lamp boilerplate", () => {
   }
 });
 
+test("scaffoldProject with template mongo creates native MongoDB starter", () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "create-lamp-app-mongo-"));
+  const targetDir = path.join(tmpRoot, "mongo-app");
+
+  try {
+    scaffoldProject({
+      projectName: "mongo-app",
+      targetDir,
+      install: false,
+      template: "mongo",
+    });
+
+    assert.equal(fs.existsSync(path.join(targetDir, "src", "models", "user.model.ts")), true);
+    assert.equal(fs.existsSync(path.join(targetDir, "src", "modules", "users", "users.registry.ts")), true);
+    const appSource = fs.readFileSync(path.join(targetDir, "src", "app.ts"), "utf8");
+    assert.match(appSource, /lamp-app\/db\/mongo/);
+    assert.match(appSource, /sanitize/);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
 test("scaffoldProject refuses to overwrite non-empty directory", () => {
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "create-lamp-app-nonempty-"));
   fs.writeFileSync(path.join(tmpRoot, "existing.txt"), "keep", "utf8");
@@ -58,6 +80,28 @@ test("scaffoldProject refuses to overwrite non-empty directory", () => {
       () => scaffoldProject({ projectName: "existing", targetDir: tmpRoot, install: false }),
       /not empty/
     );
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test("scaffoldProject with template mongo creates native MongoDB starter", () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "create-lamp-app-mongo-"));
+  const targetDir = path.join(tmpRoot, "mongo-app");
+
+  try {
+    scaffoldProject({
+      projectName: "mongo-app",
+      targetDir,
+      install: false,
+      template: "mongo",
+    });
+
+    assert.equal(fs.existsSync(path.join(targetDir, "src", "models", "user.model.ts")), true);
+    assert.equal(fs.existsSync(path.join(targetDir, "src", "modules", "users", "users.registry.ts")), true);
+    const appSource = fs.readFileSync(path.join(targetDir, "src", "app.ts"), "utf8");
+    assert.match(appSource, /lamp-app\/db\/mongo/);
+    assert.match(appSource, /sanitize/);
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }

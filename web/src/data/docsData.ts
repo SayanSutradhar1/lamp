@@ -38,6 +38,7 @@ export type DocGroup =
   | "Foundations"
   | "Core Concepts"
   | "Runtime & Performance"
+  | "Integrations"
   | "Tooling & Clients";
 
 export interface DocTopic {
@@ -56,21 +57,21 @@ export const DOC_TOPICS: readonly DocTopic[] = [
     title: "Concept & Philosophy",
     group: "Foundations",
     summary:
-      "Low-level overview of why Lamp replaces REST/HTTP with a pure-binary LMP1/LCB1 protocol, embedded V8 isolates, and a two-layer Route + Registry architecture.",
+      "Architectural overview of Lamp's operation-oriented LMP1/LCB1 binary protocol, embedded V8 isolates, and two-layer Route + Registry design.",
     subtopics: [
       {
-        id: "why-not-rest",
-        title: "Why Operation-Oriented Binary Instead of REST",
+        id: "operation-oriented-binary",
+        title: "Operation-Oriented Binary Architecture",
         paragraphs: [
-          "In a standard Express/Node.js REST server, every request pays four recurring taxes: (1) parsing verbose HTTP/1.1 text headers on every call, (2) regex/radix matching URL strings and HTTP verbs, (3) repeating JSON object keys across every payload, and (4) base64-encoding binary attachments (+33% size overhead + CPU encode/decode).",
-          "Lamp eliminates HTTP REST routing at the transport layer. Every capability is addressed by a logical dotted operation ID (such as app.users.get or app.compute.parallel) carried inside a fixed 14-byte LMP1 multiplexed frame with LCB1 string-interned binary payloads.",
-          "Because LMP1 frames carry a 32-bit requestId, multiple in-flight requests share a single persistent TCP or WebSocket connection out-of-order without head-of-line blocking.",
+          "Lamp is designed around typed, logical operations addressed by dotted identifiers (such as app.users.get or app.compute.parallel) rather than URL paths or text headers.",
+          "Every operation invocation travels inside a fixed 14-byte LMP1 multiplexed frame carrying LCB1 string-interned binary payloads. Repeated field keys are interned into compact varint table indices, and binary attachments stream natively as raw byte arrays.",
+          "Because each LMP1 frame carries a 32-bit requestId, multiple in-flight operations share a single persistent TCP or binary WebSocket connection concurrently without head-of-line blocking.",
         ],
         bullets: [
           "14-byte fixed LMP1 binary frame header (magic, version, type, flags, requestId, payloadLength).",
-          "LCB1 string interning deduplicates repeated field names into compact varint table indices.",
-          "2.27x to 2.71x lower wire bandwidth compared to Express JSON REST.",
-          "3.91x faster cached reads via C++ FullCycleWireCache before V8 is ever entered.",
+          "LCB1 string interning encodes repeated field names into compact varint table indices.",
+          "Native s.file() binary streaming for Uint8Array, File, and Blob payloads.",
+          "C++ FullCycleWireCache serves cached LCB1 responses directly before entering V8.",
         ],
       },
       {
@@ -230,7 +231,7 @@ await app.start();`,
               defaultVal: `"lmp1-binary"`,
               impact: "Selects the wire transport server.",
               values: [
-                { value: `"lmp1-binary"`, behavior: "Enforces pure-binary LMP1 14-byte multiplexed framing over TCP & WebSocket; rejects HTTP REST." },
+                { value: `"lmp1-binary"`, behavior: "Enforces pure-binary LMP1 14-byte multiplexed framing over TCP & binary WebSocket." },
                 { value: `"auto"`, behavior: "Allows the native host to select the optimal binary transport available (resolves to lmp1-binary)." },
               ],
             },
@@ -312,6 +313,139 @@ await app.start();`,
               ],
             },
           ],
+        },
+      },
+    ],
+  },
+  {
+    id: "operation-oriented-workflow",
+    title: "Operation-Oriented Workflow",
+    group: "Core Concepts",
+    summary:
+      "What an operation is, how nested operations compose via router trees, and the end-to-end execution lifecycle inside Lamp.",
+    subtopics: [
+      {
+        id: "what-is-an-operation",
+        title: "What Is an Operation?",
+        paragraphs: [
+          "An operation is Lamp's atomic unit of backend capability. Instead of mapping HTTP methods and URL strings to controllers, every backend action is declared as a strongly-typed operation with an input schema, output schema, caching/execution/auth metadata, and a handler.",
+          "Each operation is uniquely addressed by a dotted identifier (for example app.users.get or app.files.upload) and invoked directly over LMP1 multiplexed binary frames with LCB1 payloads.",
+        ],
+        bullets: [
+          "Contract-first: input and output schemas are validated automatically around every handler call.",
+          "Transport-neutral: handlers receive typed { input, ctx, signal } without parsing raw headers or query strings.",
+          "Multiplexed: every invocation carries a 32-bit requestId so concurrent calls share one connection.",
+        ],
+      },
+      {
+        id: "nested-operations",
+        title: "Nested Operations & Tree Composition",
+        paragraphs: [
+          "Nested operations arise naturally when a parent router includes child routers in its nesting array. Each router contributes its target segment, and the leaf registry contributes the final operation suffix.",
+          "For example, mounting localUsersRegistry (suffix 'list') inside localUsersRouter (target 'local_users'), nested inside usersRouter (target 'users'), mounted under rootRouter (target 'app'), produces the nested operation 'app.users.local_users.list'.",
+          "Child routers automatically inherit parent policies (cache, execution, auth, tags, onError) unless overridden locally, allowing deep domain hierarchies without repeating boilerplate.",
+        ],
+        code: {
+          filename: "src/modules/users/nested-workflow.ts",
+          language: "ts",
+          content: `import { createLampRegistry, createLampRouter, s } from "lamp-app";
+
+const localUsersRegistry = createLampRegistry()
+  .add("list", {
+    description: "List local users under the nested users namespace",
+    input: s.optional(s.object({ limit: s.optional(s.number({ integer: true, min: 1 })) })),
+    output: s.object({ users: s.array(s.string()) }),
+    handler: ({ input }) => ({
+      users: ["local_ada", "local_alan"].slice(0, input?.limit ?? 10),
+    }),
+  });
+
+const localUsersRouter = createLampRouter({
+  target: "local_users",
+  registry: [localUsersRegistry],
+});
+
+// Nested inside usersRouter -> compiles to "app.users.local_users.list"
+export const usersRouter = createLampRouter({
+  target: "users",
+  nesting: [localUsersRouter],
+  options: { cache: { ttl: 30 } },
+});`,
+        },
+      },
+      {
+        id: "operation-lifecycle",
+        title: "How Operations Execute End-to-End",
+        paragraphs: [
+          "1. Binary Framing: The client encodes the operation ID and payload into an LCB1 buffer wrapped in a 14-byte LMP1 frame.",
+          "2. Wire Cache Check: LampBinaryServer inspects the C++ FullCycleWireCache. On a cache hit, pre-encoded LCB1 bytes return immediately without entering V8.",
+          "3. O(1) Dispatch: On a cache miss, the C++ OperationRegistry resolves the dotted operation ID in O(1) and dispatches it to LampV8RuntimeScheduler (or DynamicWorkerPool for ctx.parallel / parallel sanitize() scopes).",
+          "4. Validation & Response: Input is validated against the operation's schema, the handler executes, output is validated, and the result is encoded to LCB1 and cached (if enabled) before returning to the client.",
+        ],
+      },
+    ],
+  },
+  {
+    id: "registry-route-architecture",
+    title: "Registry–Route Architecture (2-Layer)",
+    group: "Core Concepts",
+    summary:
+      "How Lamp's 2-layer architecture separates pure business-logic Registries from structural Route trees and compiles them into O(1) C++ operations.",
+    subtopics: [
+      {
+        id: "two-layer-separation",
+        title: "Layer 1 (Registry) & Layer 2 (Route)",
+        paragraphs: [
+          "Lamp organizes backend capabilities using a strict 2-layer Registry–Route architecture so business logic never couples directly to URL paths or tree topology:",
+          "1. Registry Layer (createLampRegistry): Owns pure domain operations keyed by single-segment suffixes (such as get, list, create, delete), input/output schemas, handler functions, and domain-scoped error handlers.",
+          "2. Route Layer (createLampRouter): Acts as the structural manager of the operation tree. Each router defines a relative target prefix, mounts one or more registries, nests child routers arbitrarily deep, and attaches shared policies (execution, cache, auth, tags, onError).",
+        ],
+        bullets: [
+          "Registries are location-agnostic and can be mounted under any router prefix.",
+          "Routers compose recursively via nesting: [childRouter] to form hierarchical namespaces.",
+          "Circular router nesting and duplicate dotted operation IDs are caught deterministically at startup.",
+        ],
+      },
+      {
+        id: "compilation-and-precedence",
+        title: "Tree Resolution & Policy Precedence",
+        paragraphs: [
+          "When app.registerRouter(rootRouter) executes at startup, Lamp walks the router tree depth-first, concatenates target prefixes (e.g. app + users + local_users + get -> app.users.local_users.get), and registers every resolved operation directly into the C++ OperationRegistry.",
+          "Policy inheritance follows strict specificity: operation-level definitions override router-level options, which override parent router options. For error handling, a registry-level onError handler takes precedence over a route-level onError handler.",
+        ],
+        code: {
+          filename: "src/modules/users/users.module.ts",
+          language: "ts",
+          content: `import { createLampApp, createLampRegistry, createLampRouter, s } from "lamp-app";
+
+// Layer 1: Pure Business-Logic Registry (relative suffixes only)
+const usersRegistry = createLampRegistry()
+  .add("get", {
+    input: s.object({ id: s.string({ minLength: 1 }) }),
+    output: s.object({ id: s.string(), name: s.string() }),
+    handler: ({ input }) => ({ id: input.id, name: "Ada Lovelace" }),
+  });
+
+// Layer 2: Structural Route Tree (target prefix + shared policies + nesting)
+const usersRouter = createLampRouter({
+  target: "users",
+  registry: [usersRegistry],
+  options: { cache: { ttl: 60 }, tags: ["users"] },
+});
+
+const rootRouter = createLampRouter({
+  target: "app",
+  nesting: [usersRouter],
+});
+
+// Compiles to "app.users.get" in the native C++ OperationRegistry
+const app = createLampApp();
+app.registerRouter(rootRouter);`,
+        },
+        callout: {
+          kind: "info",
+          title: "Zero Runtime Tree Traversal",
+          body: "Tree walking happens once at startup. During live requests, Lamp dispatches 'app.users.get' in O(1) directly from the C++ OperationRegistry.",
         },
       },
     ],
@@ -735,6 +869,97 @@ usersRegistry.add("get", {
     ],
   },
   {
+    id: "sanitizer",
+    title: "Sanitizer (sanitize)",
+    group: "Runtime & Performance",
+    summary:
+      "Compile-time dependency sanitization and native V8 context/memory isolation across app, router, registry, and micro-function scopes.",
+    subtopics: [
+      {
+        id: "compile-time-sanitization",
+        title: "Compile-Time & Native Context Sanitization",
+        paragraphs: [
+          "During lamp build and lamp serve, the compiler strips unused or non-runnable Node-environment imports and injects only the native runtime shims actually referenced by your module graph.",
+          "At startup inside lamp_server, the native V8 sanitizer (SanitizeV8Context) removes non-runnable Node globals from the execution context and compacts heap memory.",
+        ],
+      },
+      {
+        id: "scoped-parallel-sanitize",
+        title: "Scoped & Parallel sanitize()",
+        paragraphs: [
+          "While app-level sanitization is active by default, you can explicitly isolate or reclaim memory at any level—app startup hooks, router setup, registry handlers, or micro-functions—using await sanitize(fn, options).",
+          "Passing { parallel: true } dispatches the work into an isolated V8SubtaskIsolatePool worker on DynamicWorkerPool; passing { reclaimMemory: true } triggers immediate post-scope heap compaction.",
+        ],
+        code: {
+          filename: "src/app.ts",
+          language: "ts",
+          content: `import { createLampApp, sanitize } from "lamp-app";
+import mongoose from "lamp-app/db/mongo";
+
+const app = createLampApp();
+
+app.onStart(async () => {
+  await sanitize(async () => {
+    await mongoose.connect("mongodb://127.0.0.1:27017/my_app");
+  }, { reclaimMemory: true });
+});
+
+// Parallel isolated sanitization for CPU/micro-work
+const digest = await sanitize(() => computeChecksum(42), { parallel: true });`,
+        },
+      },
+    ],
+  },
+  {
+    id: "native-mongodb",
+    title: "Native MongoDB (lamp-app/db/mongo)",
+    group: "Integrations",
+    summary:
+      "Zero-Node C++20 BSON & OP_MSG MongoDB integration with a Mongoose-compatible Schema and Model API.",
+    subtopics: [
+      {
+        id: "mongo-architecture",
+        title: "Direct C++20 BSON & OP_MSG Engine",
+        paragraphs: [
+          "lamp-app/db/mongo is a native sub-package backed by a C++20 BSON binary codec and MongoDB OP_MSG (opcode 2013) connection pool inside lamp_server.",
+          "V8 objects and MongoDB BSON documents transcode directly in C++ over persistent TCP_NODELAY sockets—no external database driver packages or intermediate JSON serialization are required.",
+        ],
+        bullets: [
+          "Native 12-byte ObjectId generation and hex validation (isValidObjectId).",
+          "Direct UTC DateTime <-> V8 Date mapping and automatic timestamps.",
+          "Unique index enforcement with standard duplicate-key (code: 11000) error reporting.",
+          "Persistent pooled connections with automatic reconnect on socket reset.",
+        ],
+      },
+      {
+        id: "mongo-schema-model",
+        title: "Schema, Model & CRUD Usage",
+        paragraphs: [
+          "Define schemas and models using the familiar Schema, model, connect, disconnect, and connection APIs. Operations such as create, findById, find().sort().limit(), countDocuments, findByIdAndUpdate, findByIdAndDelete, and syncIndexes execute natively over OP_MSG.",
+        ],
+        code: {
+          filename: "src/models/user.model.ts",
+          language: "ts",
+          content: `import mongoose, { Schema, type HydratedDocument, type InferSchemaType } from "lamp-app/db/mongo";
+
+const userSchema = new Schema(
+  {
+    name: { type: String, required: true, trim: true, minlength: 1, maxlength: 120 },
+    email: { type: String, required: true, unique: true, lowercase: true, trim: true },
+    role: { type: String, enum: ["member", "admin"] as const, default: "member", required: true },
+  },
+  { timestamps: true }
+);
+
+export type UserSchemaType = InferSchemaType<typeof userSchema>;
+export type UserDocument = HydratedDocument<UserSchemaType>;
+
+export const UserModel = mongoose.model<UserSchemaType>("User", userSchema);`,
+        },
+      },
+    ],
+  },
+  {
     id: "cli",
     title: "Lamp CLI & Bundler",
     group: "Tooling & Clients",
@@ -841,5 +1066,6 @@ export const DOC_GROUPS: readonly DocGroup[] = [
   "Foundations",
   "Core Concepts",
   "Runtime & Performance",
+  "Integrations",
   "Tooling & Clients",
 ];

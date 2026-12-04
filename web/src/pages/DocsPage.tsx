@@ -5,13 +5,13 @@ import {
   ChevronRight,
   Menu,
   Search,
-  Sparkles,
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, useParams } from "react-router-dom";
 import { CodeBlock } from "../components/CodeBlock";
 import { GitHubIcon } from "../components/GitHubIcon";
+import { LampLogo } from "../components/LampLogo";
 import { ThemeSwitcher } from "../components/ThemeSwitcher";
 import { DOC_GROUPS, DOC_TOPICS, GITHUB_URL } from "../data/docsData";
 
@@ -96,10 +96,10 @@ export function DocsPage() {
           </button>
           <Link to="/" className="brand-link">
             <span className="brand-mark">
-              <Sparkles size={16} />
+              <LampLogo size={16} />
             </span>
             <span>Lamp</span>
-            <span className="version-pill">v0.4.1</span>
+            <span className="version-pill">v0.5.1</span>
           </Link>
           <span className="topbar-divider">/</span>
           <span className="topbar-section">

@@ -23,6 +23,16 @@
   "engines": {
     "node": ">=22.18.0"
   },
+  "license": "MIT",
+  "homepage": "https://sayansutradhar1.github.io/lamp/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/SayanSutradhar1/lamp.git",
+    "directory": "create-lamp-app"
+  },
+  "bugs": {
+    "url": "https://github.com/SayanSutradhar1/lamp/issues"
+  },
   "keywords": [
     "lamp",
     "lamp-app",

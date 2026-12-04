@@ -15,6 +15,7 @@ export interface ScaffoldOptions {
   readonly projectName: string;
   readonly targetDir: string;
   readonly install: boolean;
+  readonly template?: "default" | "mongo";
 }
 
 function toValidPackageName(name: string): string {
@@ -34,6 +35,7 @@ function printHelp(): void {
     "Usage: create-lamp-app [project-name] [options]\n\n" +
       "Options:\n" +
       "  -y, --yes         Accept defaults without prompting\n" +
+      "  --mongo           Include native MongoDB (lamp-app/db/mongo) & sanitize() starter\n" +
       "  --no-install      Skip running npm install\n" +
       "  -h, --help        Show this help message"
   );
@@ -211,6 +213,120 @@ Backend project built with **Lamp** (C++20 native runtime + embedded V8 + TypeSc
   fs.writeFileSync(path.join(targetDir, "src", "app.ts"), appTs, "utf8");
   fs.writeFileSync(path.join(targetDir, "src", "router.ts"), routerTs, "utf8");
   fs.writeFileSync(path.join(targetDir, "src", "registry.ts"), registryTs, "utf8");
+
+  if (options.template === "mongo") {
+    fs.mkdirSync(path.join(targetDir, "src", "models"), { recursive: true });
+    fs.mkdirSync(path.join(targetDir, "src", "modules", "users"), { recursive: true });
+
+    const userModelTs = `import mongoose, { Schema, type HydratedDocument, type InferSchemaType } from "lamp-app/db/mongo";
+
+const userSchema = new Schema(
+  {
+    name: { type: String, required: true, trim: true, minlength: 1, maxlength: 120 },
+    email: { type: String, required: true, unique: true, lowercase: true, trim: true },
+    role: { type: String, enum: ["member", "admin"] as const, default: "member", required: true },
+  },
+  { timestamps: true }
+);
+
+export type UserSchemaType = InferSchemaType<typeof userSchema>;
+export type UserDocument = HydratedDocument<UserSchemaType>;
+
+export const UserModel =
+  (mongoose.models.User as ReturnType<typeof mongoose.model<UserSchemaType>> | undefined) ??
+  mongoose.model<UserSchemaType>("User", userSchema);
+`;
+
+    const usersRegistryTs = `import { LampError, createLampRegistry, s } from "lamp-app";
+import mongoose from "lamp-app/db/mongo";
+import { UserModel } from "../../models/user.model.ts";
+
+export const usersRegistry = createLampRegistry()
+  .add("list", {
+    output: s.object({
+      users: s.array(s.object({ id: s.string(), name: s.string(), email: s.string(), role: s.string() })),
+    }),
+    handler: async () => {
+      const docs = await UserModel.find({}).sort({ createdAt: -1 }).limit(50);
+      return {
+        users: docs.map((d) => ({ id: d._id.toString(), name: d.name, email: d.email, role: d.role })),
+      };
+    },
+  })
+  .add("get", {
+    input: s.object({ id: s.string({ minLength: 1 }) }),
+    output: s.object({ id: s.string(), name: s.string(), email: s.string(), role: s.string() }),
+    cache: { ttl: 60 },
+    handler: async ({ input }) => {
+      if (!mongoose.isValidObjectId(input.id)) {
+        throw new LampError("Invalid user ID", { code: "INVALID_ARGUMENT", identifier: "INVALID_USER_ID" });
+      }
+      const user = await UserModel.findById(input.id);
+      if (!user) {
+        throw new LampError("User not found", { code: "NOT_FOUND", identifier: "USER_NOT_FOUND" });
+      }
+      return { id: user._id.toString(), name: user.name, email: user.email, role: user.role };
+    },
+  });
+`;
+
+    const usersRouterTs = `import { createLampRouter } from "lamp-app";
+import { usersRegistry } from "./users.registry.ts";
+
+export const usersRouter = createLampRouter({
+  description: "Native MongoDB users route module",
+  target: "users",
+  registry: [usersRegistry],
+});
+`;
+
+    const mongoRouterTs = `import { createLampRouter } from "lamp-app";
+import { rootRegistry } from "./registry.ts";
+import { usersRouter } from "./modules/users/users.router.ts";
+
+export const rootRouter = createLampRouter({
+  description: "Root application router",
+  target: "app",
+  registry: [rootRegistry],
+  nesting: [usersRouter],
+});
+`;
+
+    const mongoAppTs = `import { createLampApp, sanitize } from "lamp-app";
+import mongoose from "lamp-app/db/mongo";
+import { UserModel } from "./models/user.model.ts";
+import { rootRouter } from "./router.ts";
+
+const app = createLampApp({
+  transport: "lmp1-binary",
+  serialization: "lcb1",
+  execution: "parallel-dynamic",
+  log: true,
+  cache: { enabled: true, defaultTtl: 60, maxTtlLimitSeconds: 300 },
+});
+
+app.onStart(async () => {
+  await sanitize(async () => {
+    await mongoose.connect("mongodb://127.0.0.1:27017/${pkgName.replace(/[^a-zA-Z0-9_]/g, "_")}");
+    await UserModel.syncIndexes();
+  }, { reclaimMemory: true });
+});
+
+app.onStop(async () => {
+  await mongoose.disconnect().catch(() => {});
+});
+
+app.registerRouter(rootRouter);
+
+await app.start();
+`;
+
+    fs.writeFileSync(path.join(targetDir, "src", "models", "user.model.ts"), userModelTs, "utf8");
+    fs.writeFileSync(path.join(targetDir, "src", "modules", "users", "users.registry.ts"), usersRegistryTs, "utf8");
+    fs.writeFileSync(path.join(targetDir, "src", "modules", "users", "users.router.ts"), usersRouterTs, "utf8");
+    fs.writeFileSync(path.join(targetDir, "src", "router.ts"), mongoRouterTs, "utf8");
+    fs.writeFileSync(path.join(targetDir, "src", "app.ts"), mongoAppTs, "utf8");
+  }
 }
 
 async function main(): Promise<void> {
@@ -218,6 +334,7 @@ async function main(): Promise<void> {
   let projectArg: string | undefined;
   let yes = false;
   let install = true;
+  let template: "default" | "mongo" = "default";
 
   for (const arg of args) {
     if (arg === "-h" || arg === "--help") {
@@ -225,6 +342,8 @@ async function main(): Promise<void> {
       process.exit(0);
     } else if (arg === "-y" || arg === "--yes") {
       yes = true;
+    } else if (arg === "--mongo") {
+      template = "mongo";
     } else if (arg === "--no-install") {
       install = false;
     } else if (arg.startsWith("-")) {
@@ -254,7 +373,7 @@ async function main(): Promise<void> {
   const targetDir = path.resolve(process.cwd(), projectName);
   console.log(`\nScaffolding Lamp project in ${targetDir}...`);
 
-  scaffoldProject({ projectName, targetDir, install });
+  scaffoldProject({ projectName, targetDir, install, template });
 
   if (install) {
     console.log("Installing dependencies with npm...");

@@ -11,6 +11,7 @@ import {
   isLampError,
   isValidOperationId,
   s,
+  sanitize,
   setNativeHostBridge,
   type NativeHostBridge,
 } from "../src/index.ts";
@@ -527,6 +528,55 @@ test("bundleEntryForEmbeddedV8 bundles multi-file TypeScript modules into low-le
     assert.equal(bundled.startsWith("// @lamp-bundle"), true);
     assert.match(bundled, /__lamp_mod_0/);
     assert.match(bundled, /__lamp_mod_1/);
+    assert.equal(bundled.includes("import "), false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("sanitize executes scoped work, triggers reclaimMemory, and supports parallel bridge", async () => {
+  let reclaimed = false;
+  let parallelCalled = false;
+  setNativeHostBridge({
+    registerOperation() {},
+    sanitizeMemory() {
+      reclaimed = true;
+    },
+    runParallel(tasks) {
+      parallelCalled = true;
+      return tasks.map((t) => JSON.stringify(Number(JSON.parse(t.inputJson)) * 3));
+    },
+  });
+
+  try {
+    const out = await sanitize(() => "ok", { reclaimMemory: true });
+    assert.equal(out, "ok");
+    assert.equal(reclaimed, true);
+
+    const parOut = await sanitize(((n: number) => n) as unknown as () => number, {
+      parallel: true,
+      input: 7,
+    });
+    assert.equal(parallelCalled, true);
+    assert.equal(parOut, 21);
+  } finally {
+    setNativeHostBridge(undefined);
+  }
+});
+
+test("bundleEntryForEmbeddedV8 rewrites lamp-app/db/mongo and strips node:* imports", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "lamp-mongo-bundle-test-"));
+  try {
+    const entryPath = path.join(tmpDir, "app.ts");
+    fs.writeFileSync(
+      entryPath,
+      `import fs from "node:fs";\nimport mongoose, { Schema } from "lamp-app/db/mongo";\nimport { createLampApp } from "lamp-app";\nconst s1 = new Schema({ name: { type: String, required: true } });\nconst app = createLampApp();\nvoid mongoose; void s1; void app;\n`,
+      "utf8"
+    );
+
+    const bundled = bundleEntryForEmbeddedV8(entryPath);
+    assert.equal(bundled.includes('from "node:fs"'), false);
+    assert.equal(bundled.includes("__mongoOdm"), true);
     assert.equal(bundled.includes("import "), false);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });

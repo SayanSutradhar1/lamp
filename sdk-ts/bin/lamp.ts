@@ -933,15 +933,60 @@ function runServeCommand(args: string[]): void {
   process.on("SIGTERM", shutdown);
 }
 
+function readSdkVersion(): string {
+  const binDir = path.dirname(fileURLToPath(import.meta.url));
+  for (const rel of ["../package.json", "../../package.json"]) {
+    const p = path.resolve(binDir, rel);
+    if (fs.existsSync(p)) {
+      try {
+        const pkg = JSON.parse(fs.readFileSync(p, "utf8")) as { version?: string };
+        if (pkg.version) return pkg.version;
+      } catch {
+        // Ignore parse failure
+      }
+    }
+  }
+  return "0.5.1";
+}
+
+function runDoctorCommand(): void {
+  const version = readSdkVersion();
+  const [major, minor] = process.versions.node.split(".").map(Number);
+  const nodeOk = major > 22 || (major === 22 && minor >= 18);
+
+  console.log(`Lamp Doctor (lamp-app v${version})`);
+  console.log(`  Platform : ${process.platform}-${process.arch}`);
+  console.log(`  Node.js  : v${process.versions.node} ${nodeOk ? "[OK]" : "[ERROR: requires >=22.18.0]"}`);
+
+  let binOk = false;
+  try {
+    const binPath = resolveLampServerBinary();
+    console.log(`  Runtime  : ${binPath} [OK]`);
+    binOk = true;
+  } catch (err) {
+    console.log(`  Runtime  : [MISSING] ${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  if (!nodeOk || !binOk) {
+    process.exit(1);
+  }
+}
+
 function main(): void {
   const args = process.argv.slice(2);
+  if (args[0] === "--version" || args[0] === "-v") {
+    console.log(`lamp-app v${readSdkVersion()}`);
+    process.exit(0);
+  }
   if (args.length === 0 || args[0] === "--help" || args[0] === "-h") {
     console.log(
       "Usage:\n" +
         "  lamp serve <entry.ts|entry.js> [--host 127.0.0.1] [--port 3000] [--watch|-w] " +
         "[--min-threads 2] [--max-threads 16] [--max-cache-ttl-ms 300000] [--max-cache-entries 4096]\n" +
         "  lamp build [src/app.ts] [--out dist/app.js]\n" +
-        "  lamp add <moduleName>  (e.g. user, admin, user/profile)"
+        "  lamp add <moduleName>  (e.g. user, admin, user/profile)\n" +
+        "  lamp doctor            (verify Node.js & native C++20 runtime binary)\n" +
+        "  lamp --version"
     );
     process.exit(0);
   }
@@ -953,8 +998,10 @@ function main(): void {
     runBuildCommand(args.slice(1));
   } else if (cmd === "add") {
     runAddCommand(args[1]);
+  } else if (cmd === "doctor") {
+    runDoctorCommand();
   } else {
-    console.error(`Unknown subcommand "${cmd}". Expected "serve", "build", or "add".`);
+    console.error(`Unknown subcommand "${cmd}". Expected "serve", "build", "add", or "doctor".`);
     process.exit(2);
   }
 }

@@ -80,6 +80,7 @@ set(LAMP_RUNTIME_COMPONENTS
     transport
     router
     telemetry
+    db
 )
 
 foreach(component IN LISTS LAMP_RUNTIME_COMPONENTS)

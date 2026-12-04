@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
   id-token: write
 
 jobs:
@@ -44,8 +44,15 @@ jobs:
       - name: Check V8 SDK Availability
         id: check-v8
         shell: bash
+        env:
+          V8_SDK_BASE_URL: ${{ vars.V8_SDK_BASE_URL }}
         run: |
           V8_ROOT="${LAMP_V8_ROOT:-${GITHUB_WORKSPACE}/v8-sdk}"
+          if [ ! -f "${V8_ROOT}/include/v8.h" ] && [ -n "${V8_SDK_BASE_URL}" ]; then
+            echo "Downloading V8 SDK for ${{ matrix.target }}..."
+            mkdir -p "${V8_ROOT}"
+            curl -fsSL "${V8_SDK_BASE_URL}/v8-sdk-${{ matrix.target }}.tar.gz" | tar -xz -C "${V8_ROOT}" || true
+          fi
           if [ -f "${V8_ROOT}/include/v8.h" ]; then
             echo "has_v8=true" >> "$GITHUB_OUTPUT"
             echo "v8_root=${V8_ROOT}" >> "$GITHUB_OUTPUT"
@@ -140,3 +147,24 @@ jobs:
           (cd client-ts && npm publish --provenance --access public)
           (cd sdk-ts && npm publish --provenance --access public)
           (cd create-lamp-app && npm publish --provenance --access public)
+
+  github-release:
+    needs: publish-npm
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download Native Binaries
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          pattern: lamp-server-*
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release-artifacts/**/*

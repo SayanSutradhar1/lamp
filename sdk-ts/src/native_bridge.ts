@@ -56,6 +56,11 @@ export interface NativeHostBridge {
    * @param policyJson - JSON-encoded {@link LampOriginPolicy}.
    */
   configureOriginAllowance?(policyJson: string): void;
+
+  /**
+   * Triggers native V8 context & heap memory sanitization.
+   */
+  sanitizeMemory?(): void;
 }
 
 declare global {

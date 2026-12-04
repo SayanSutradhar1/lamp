@@ -10,7 +10,8 @@ import {
   Layers,
   Lock,
   Network,
-  // Sparkles,
+  RotateCcw,
+  ShieldCheck,
   Terminal,
   Zap,
 } from "lucide-react";
@@ -18,6 +19,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { CodeBlock } from "../components/CodeBlock";
 import { GitHubIcon } from "../components/GitHubIcon";
+import { LampLogo } from "../components/LampLogo";
 import { ThemeSwitcher } from "../components/ThemeSwitcher";
 import { GITHUB_URL } from "../data/docsData";
 
@@ -93,6 +95,28 @@ app.registerRouter(rootRouter);
 await app.start();`,
   },
   {
+    id: "mongo",
+    label: "Native Mongo & Sanitize",
+    filename: "src/modules/users/users.registry.ts",
+    code: `import { createLampRegistry, sanitize, s } from "lamp-app";
+import mongoose, { Schema, model } from "lamp-app/db/mongo";
+
+const UserModel = model("User", new Schema({
+  name: { type: String, required: true, trim: true },
+  email: { type: String, required: true, unique: true, lowercase: true },
+}, { timestamps: true }));
+
+export const usersRegistry = createLampRegistry()
+  .add("init", {
+    output: s.object({ connected: s.boolean() }),
+    handler: async () => await sanitize(async () => {
+      await mongoose.connect("mongodb://127.0.0.1:27017/app");
+      await UserModel.syncIndexes();
+      return { connected: true };
+    }, { reclaimMemory: true }),
+  });`,
+  },
+  {
     id: "client",
     label: "Node & Browser Client",
     filename: "client.ts",
@@ -116,72 +140,51 @@ interface BenchmarkMetric {
   readonly note: string;
 }
 
-const SUITE_A_METRICS: readonly BenchmarkMetric[] = [
-  {
-    label: "MongoDB CRUD Throughput (200 ops/run)",
-    expressLabel: "Express: 291.6 RPS (3.369 ms)",
-    lampLabel: "Lamp: 350.2 RPS (2.898 ms)",
-    expressPct: 83,
-    lampPct: 100,
-    badge: "1.17x faster",
-    note: "Higher is better",
-  },
-  {
-    label: "Cached Read Latency (Wire Cache Hit)",
-    expressLabel: "Express DB: 2.582 ms",
-    lampLabel: "Lamp Wire Cache: 0.590 ms",
-    expressPct: 100,
-    lampPct: 23,
-    badge: "3.91x faster",
-    note: "Lower is better",
-  },
-  {
-    label: "Wire Bandwidth (125 CRUD ops/run)",
-    expressLabel: "Express JSON: 70,565 B",
-    lampLabel: "Lamp LCB1 Binary: 31,065 B",
-    expressPct: 100,
-    lampPct: 44,
-    badge: "56% saved (2.27x less)",
-    note: "Lower is better",
-  },
-];
-
-const SUITE_B_METRICS: readonly BenchmarkMetric[] = [
+const PURE_RUNTIME_METRICS: readonly BenchmarkMetric[] = [
   {
     label: "Pure Runtime Throughput (750 ops/run)",
-    expressLabel: "Express: 1,091.2 RPS (0.884 ms)",
-    lampLabel: "C++ Lamp: 1,482.0 RPS (0.676 ms)",
-    expressPct: 74,
+    expressLabel: "Express.js: 3,253.0 RPS (0.291 ms)",
+    lampLabel: "C++ Lamp: 4,822.4 RPS (0.207 ms)",
+    expressPct: 67,
     lampPct: 100,
-    badge: "1.36x higher RPS",
-    note: "Higher is better",
+    badge: "1.41x faster",
+    note: "Higher RPS is better",
+  },
+  {
+    label: "Wire Bandwidth (200 ops/run)",
+    expressLabel: "Express JSON: 97,570 B",
+    lampLabel: "Lamp LCB1 Binary: 35,800 B",
+    expressPct: 100,
+    lampPct: 37,
+    badge: "2.73x less bandwidth",
+    note: "Lower bytes is better",
   },
   {
     label: "CPU Time (500 reads/run)",
-    expressLabel: "Express: 278.13 ms",
-    lampLabel: "C++ Wire Cache: 63.28 ms",
+    expressLabel: "Express: 109.4 ms",
+    lampLabel: "C++ Lamp Wire Cache: 15.6 ms",
     expressPct: 100,
-    lampPct: 23,
-    badge: "4.4x less CPU",
-    note: "Lower is better",
+    lampPct: 14,
+    badge: "7.01x less CPU",
+    note: "Lower CPU time is better",
   },
   {
     label: "Burst Multithreading Wall Time",
-    expressLabel: "Express Single-Thread: 1,333.73 ms",
-    lampLabel: "Lamp DynamicWorkerPool: 344.75 ms",
+    expressLabel: "Express Single-Thread: 571.38 ms",
+    lampLabel: "Lamp DynamicWorkerPool: 143.80 ms",
     expressPct: 100,
-    lampPct: 26,
-    badge: "3.87x faster",
-    note: "Lower is better",
+    lampPct: 25,
+    badge: "3.97x faster",
+    note: "Lower wall time is better",
   },
   {
     label: "Concurrent Light Read p95 Under Burst",
-    expressLabel: "Express Blocked Event Loop: 1,314.24 ms",
-    lampLabel: "Lamp Isolated Pool: 1.325 ms",
+    expressLabel: "Express Blocked Event Loop: 559.34 ms",
+    lampLabel: "Lamp Isolated Pool: 0.44 ms",
     expressPct: 100,
     lampPct: 2,
-    badge: "991.5x lower p95",
-    note: "Lower is better",
+    badge: "1,265x lower p95",
+    note: "Lower tail latency is better",
   },
 ];
 
@@ -196,9 +199,10 @@ const STACK_LABELS = [
 export function LandingPage() {
   const [copiedCmd, setCopiedCmd] = useState(false);
   const [activeTab, setActiveTab] = useState<(typeof CODE_TABS)[number]["id"]>("routing");
-  const [benchSuite, setBenchSuite] = useState<"A" | "B">("B");
+  const [benchAnimated, setBenchAnimated] = useState(false);
   const [activeStack, setActiveStack] = useState(0);
   const slotRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const benchRef = useRef<HTMLDivElement | null>(null);
 
   const heroCmd = "npx create-lamp-app@latest my-app";
 
@@ -223,6 +227,28 @@ export function LandingPage() {
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
+  useEffect(() => {
+    const el = benchRef.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setBenchAnimated(true);
+        }
+      },
+      { threshold: 0.2 }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  const replayBenchAnimation = () => {
+    setBenchAnimated(false);
+    requestAnimationFrame(() => {
+      setTimeout(() => setBenchAnimated(true), 60);
+    });
+  };
+
   const jumpToStack = (index: number) => {
     const el = slotRefs.current[index];
     if (el) {
@@ -234,7 +260,7 @@ export function LandingPage() {
   };
 
   const currentTab = CODE_TABS.find((t) => t.id === activeTab) ?? CODE_TABS[0];
-  const metrics = benchSuite === "A" ? SUITE_A_METRICS : SUITE_B_METRICS;
+  const metrics = PURE_RUNTIME_METRICS;
 
   return (
     <div className="landing-root">
@@ -290,10 +316,10 @@ export function LandingPage() {
             </div>
 
             <div className="hero-inner">
-              {/* <div className="hero-badge">
-                <Sparkles size={14} />
-                <span>Lamp Framework v0.4.1 · C++20 + Embedded V8 + TypeScript</span>
-              </div> */}
+              <div className="hero-badge">
+                <LampLogo size={16} />
+                <span>Lamp Framework v0.5.1 · C++20 + Embedded V8 + TypeScript</span>
+              </div>
 
               <h1 className="hero-title">
                 Drop REST.
@@ -353,7 +379,7 @@ export function LandingPage() {
                 Engineered where Node.js REST hits a wall.
               </h2>
               <div className="features-grid">
-                <div className="feat-item">
+                <div className="feat-item bento-span-2">
                   <div className="feat-icon"><Zap size={20} /></div>
                   <h3>Pure-Binary LMP1 / LCB1</h3>
                   <p>
@@ -391,6 +417,14 @@ export function LandingPage() {
                   <p>
                     Stream <code>Uint8Array</code> and Web <code>File</code> payloads directly in
                     binary frames with zero base64 bloat.
+                  </p>
+                </div>
+                <div className="feat-item bento-span-2">
+                  <div className="feat-icon"><ShieldCheck size={20} /></div>
+                  <h3>Compile-Time &amp; Native Sanitizer</h3>
+                  <p>
+                    <code>sanitize()</code> strips unused Node bindings at compile time and
+                    isolates or reclaims V8 memory at app, route, registry, or micro-function level.
                   </p>
                 </div>
                 <div className="feat-item">
@@ -444,11 +478,12 @@ export function LandingPage() {
           </section>
         </div>
 
-        {/* STACK 4: Express REST vs Lamp Benchmark Comparison */}
+        {/* STACK 4: Express REST vs Lamp Graphical Animated Comparison */}
         <div
           className="stack-slot"
           ref={(el) => {
             slotRefs.current[3] = el;
+            benchRef.current = el;
           }}
         >
           <section className="stack-card bench-card-section" style={{ zIndex: 4 }}>
@@ -456,32 +491,26 @@ export function LandingPage() {
               <div className="bench-header">
                 <div>
                   <div className="section-eyebrow">
-                    <Gauge size={14} /> 20-Run Averaged Empirical Benchmark
+                    <Gauge size={14} /> Pure Runtime Empirical Benchmark
                   </div>
-                  <h2 className="section-heading">Lamp vs Express.js REST</h2>
+                  <h2 className="section-heading">Lamp vs Express.js</h2>
                 </div>
 
                 <div className="bench-toggle">
                   <button
                     type="button"
-                    className={benchSuite === "B" ? "active" : ""}
-                    onClick={() => setBenchSuite("B")}
+                    className="active"
+                    onClick={replayBenchAnimation}
                   >
-                    Suite B: Pure Runtime (C++ vs Express)
-                  </button>
-                  <button
-                    type="button"
-                    className={benchSuite === "A" ? "active" : ""}
-                    onClick={() => setBenchSuite("A")}
-                  >
-                    Suite A: MongoDB CRUD Parity
+                    <RotateCcw size={13} style={{ marginRight: 6, verticalAlign: "text-bottom" }} />
+                    Replay Animated Chart
                   </button>
                 </div>
               </div>
 
               <div className="bench-grid">
-                {metrics.map((m) => (
-                  <div key={m.label} className="bench-card">
+                {metrics.map((m, idx) => (
+                  <div key={m.label} className={`bench-card ${idx === 0 ? "bento-span-2" : ""}`}>
                     <div className="bench-card-top">
                       <h3>{m.label}</h3>
                       <span className="bench-badge">{m.badge}</span>
@@ -494,7 +523,7 @@ export function LandingPage() {
                         <div className="bar-track">
                           <div
                             className="bar-fill express"
-                            style={{ width: `${m.expressPct}%` }}
+                            style={{ width: `${benchAnimated ? m.expressPct : 0}%` }}
                           />
                         </div>
                       </div>
@@ -505,7 +534,7 @@ export function LandingPage() {
                         <div className="bar-track">
                           <div
                             className="bar-fill lamp"
-                            style={{ width: `${m.lampPct}%` }}
+                            style={{ width: `${benchAnimated ? m.lampPct : 0}%` }}
                           />
                         </div>
                       </div>
@@ -586,9 +615,9 @@ export function LandingPage() {
               </div>
 
               <footer className="site-footer">
-                <div className="footer-left">
-                  <strong>Lamp Framework</strong> · <span>v0.4.1</span> ·{" "}
-                  <span>MIT License</span>
+                <div className="footer-left" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <LampLogo size={18} />
+                  <span><strong>Lamp Framework</strong> · v0.5.1 · MIT License</span>
                 </div>
                 <div className="footer-links">
                   <Link to="/docs/concept">Docs</Link>
