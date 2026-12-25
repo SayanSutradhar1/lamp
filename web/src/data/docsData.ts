@@ -960,6 +960,57 @@ export const UserModel = mongoose.model<UserSchemaType>("User", userSchema);`,
     ],
   },
   {
+    id: "native-postgresql",
+    title: "Native PostgreSQL (lamp-app/db/pg)",
+    group: "Integrations",
+    summary:
+      "Zero-Node C++20 PostgreSQL Wire Protocol v3.0 driver with Pool, Client, MD5/SCRAM-SHA-256 auth, and transaction support.",
+    subtopics: [
+      {
+        id: "pg-architecture",
+        title: "C++20 Wire Protocol v3.0 Engine",
+        paragraphs: [
+          "lamp-app/db/pg is a native sub-package powered by a zero-dependency C++20 PostgreSQL Wire Protocol v3.0 client and connection pool inside lamp_server.",
+          "Queries execute over persistent TCP_NODELAY sockets using the Extended Query protocol (Parse, Bind, Describe, Execute, Sync) with direct V8 conversion.",
+        ],
+        bullets: [
+          "Supports Trust, Cleartext, MD5, and SCRAM-SHA-256 authentication.",
+          "Typed OID decoding for int2/int4/int8, float4/float8/numeric, bool, json/jsonb, and text.",
+          "Parameterized $1, $2, ... binding with structured PgError fields (code, severity, detail, constraint).",
+          "Dedicated PoolClient sessions via pool.connect() for BEGIN / COMMIT / ROLLBACK transactions.",
+        ],
+      },
+      {
+        id: "pg-pool-client",
+        title: "Pool, Client & Transactions",
+        paragraphs: [
+          "Use Pool or Client with the familiar pg library contract. Calling pool.query() executes pooled queries automatically, while pool.connect() checks out a dedicated socket for multi-statement transactions.",
+        ],
+        code: {
+          filename: "src/modules/users/users.pg.ts",
+          language: "ts",
+          content: `import { createLampRegistry, s } from "lamp-app";
+import { Pool } from "lamp-app/db/pg";
+
+const pool = new Pool("postgresql://postgres:secret@127.0.0.1:5432/app");
+
+export const usersPgRegistry = createLampRegistry()
+  .add("create", {
+    input: s.object({ name: s.string({ minLength: 1 }), email: s.string({ minLength: 3 }) }),
+    output: s.object({ id: s.number(), name: s.string(), email: s.string() }),
+    handler: async ({ input }) => {
+      const res = await pool.query<{ id: number; name: string; email: string }>(
+        "INSERT INTO users (name, email) VALUES ($1, $2) RETURNING id, name, email",
+        [input.name, input.email]
+      );
+      return res.rows[0];
+    },
+  });`,
+        },
+      },
+    ],
+  },
+  {
     id: "cli",
     title: "Lamp CLI & Bundler",
     group: "Tooling & Clients",

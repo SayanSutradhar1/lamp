@@ -324,8 +324,82 @@ if (!globalThis.Lamp.__mongoOdm) {
 }
 `;
 
-function rewriteLampImports(js: string): { code: string; usesMongo: boolean } {
+const LAMP_PG_RUNTIME_SHIM = `
+if (!globalThis.Lamp.__pgDriver) {
+  const __pg = () => globalThis.Lamp.pg;
+  const __normArgs = (textOrConfig, values) =>
+    typeof textOrConfig === "string"
+      ? { text: textOrConfig, values: values || [] }
+      : { text: textOrConfig.text, values: textOrConfig.values || values || [] };
+
+  class Pool {
+    constructor(config) {
+      this._poolId = null;
+      this._config = config;
+    }
+    _ensure() {
+      if (this._poolId === null) this._poolId = __pg().createPool(this._config);
+      return this._poolId;
+    }
+    async query(textOrConfig, values) {
+      const a = __normArgs(textOrConfig, values);
+      return await __pg().query(this._ensure(), a.text, a.values);
+    }
+    async connect() {
+      const cid = await __pg().acquireClient(this._ensure());
+      let released = false;
+      return {
+        async query(textOrConfig, values) {
+          if (released) throw new Error("Cannot query on a released PoolClient");
+          const a = __normArgs(textOrConfig, values);
+          return await __pg().clientQuery(cid, a.text, a.values);
+        },
+        release() {
+          if (!released) { released = true; __pg().releaseClient(cid); }
+        },
+      };
+    }
+    async end() {
+      if (this._poolId !== null) {
+        const id = this._poolId;
+        this._poolId = null;
+        await __pg().endPool(id);
+      }
+    }
+    on() { return this; }
+  }
+
+  class Client {
+    constructor(config) {
+      this._poolId = null;
+      this._clientId = null;
+      this._config = config;
+    }
+    async connect() {
+      if (this._clientId !== null) return;
+      const cfg = typeof this._config === "string" ? { connectionString: this._config, max: 1 } : { ...(this._config || {}), max: 1 };
+      this._poolId = __pg().createPool(cfg);
+      this._clientId = await __pg().acquireClient(this._poolId);
+    }
+    async query(textOrConfig, values) {
+      if (this._clientId === null) await this.connect();
+      const a = __normArgs(textOrConfig, values);
+      return await __pg().clientQuery(this._clientId, a.text, a.values);
+    }
+    async end() {
+      if (this._clientId !== null) { __pg().releaseClient(this._clientId); this._clientId = null; }
+      if (this._poolId !== null) { const id = this._poolId; this._poolId = null; await __pg().endPool(id); }
+    }
+    on() { return this; }
+  }
+
+  globalThis.Lamp.__pgDriver = { Pool, Client };
+}
+`;
+
+function rewriteLampImports(js: string): { code: string; usesMongo: boolean; usesPg: boolean } {
   let usesMongo = false;
+  let usesPg = false;
   let code = js.replace(
     /^\s*import\s+\{([^}]+)\}\s+from\s+["'](?:\.\.?\/[^"']*index\.(?:ts|js)|lamp(?:-app)?)["'];?\s*$/gm,
     (_full, imports: string) => {
@@ -376,10 +450,47 @@ function rewriteLampImports(js: string): { code: string; usesMongo: boolean } {
     }
   );
 
+  // Rewrite lamp-app/db/pg or lamp/db/pg imports
+  code = code.replace(
+    /^\s*import\s+([a-zA-Z0-9_$]+)\s*,\s*\{([^}]+)\}\s+from\s+["']lamp(?:-app)?\/db\/pg["'];?\s*$/gm,
+    (_full, defName: string, named: string) => {
+      usesPg = true;
+      const cleaned = named
+        .split(",")
+        .map((p) => p.trim())
+        .filter((p) => p.length > 0 && !p.startsWith("type "))
+        .map((p) => p.replace(/\s+as\s+/g, ": "))
+        .join(", ");
+      const lines = [`const ${defName} = globalThis.Lamp.__pgDriver;`];
+      if (cleaned.length > 0) lines.push(`const { ${cleaned} } = globalThis.Lamp.__pgDriver;`);
+      return lines.join("\n");
+    }
+  );
+  code = code.replace(
+    /^\s*import\s+([a-zA-Z0-9_$]+)\s+from\s+["']lamp(?:-app)?\/db\/pg["'];?\s*$/gm,
+    (_full, defName: string) => {
+      usesPg = true;
+      return `const ${defName} = globalThis.Lamp.__pgDriver;`;
+    }
+  );
+  code = code.replace(
+    /^\s*import\s+\{([^}]+)\}\s+from\s+["']lamp(?:-app)?\/db\/pg["'];?\s*$/gm,
+    (_full, named: string) => {
+      usesPg = true;
+      const cleaned = named
+        .split(",")
+        .map((p) => p.trim())
+        .filter((p) => p.length > 0 && !p.startsWith("type "))
+        .map((p) => p.replace(/\s+as\s+/g, ": "))
+        .join(", ");
+      return cleaned.length > 0 ? `const { ${cleaned} } = globalThis.Lamp.__pgDriver;` : "";
+    }
+  );
+
   // Compile-time sanitization: strip non-runnable node:* imports
   code = code.replace(/^\s*import\s+(?:[\s\S]*?\s+from\s+)?["']node:[^"']+["'];?\s*$/gm, "");
 
-  return { code, usesMongo };
+  return { code, usesMongo, usesPg };
 }
 
 /**
@@ -389,9 +500,10 @@ function rewriteLampImports(js: string): { code: string; usesMongo: boolean } {
 export function prepareEntryForEmbeddedV8(source: string, filename: string): string {
   const isTs = /\.(ts|mts|cts)$/i.test(filename);
   const js = isTs ? stripTypeScriptTypes(source, { mode: "strip" }) : source;
-  const { code, usesMongo } = rewriteLampImports(js);
+  const { code, usesMongo, usesPg } = rewriteLampImports(js);
   const mongoShim = usesMongo ? LAMP_MONGO_RUNTIME_SHIM : "";
-  return `(async () => {\n${LAMP_RUNTIME_SHIM}\n${mongoShim}\n${code}\n})()`;
+  const pgShim = usesPg ? LAMP_PG_RUNTIME_SHIM : "";
+  return `(async () => {\n${LAMP_RUNTIME_SHIM}\n${mongoShim}\n${pgShim}\n${code}\n})()`;
 }
 
 function resolveRelativeModule(fromFile: string, specifier: string): string {
@@ -494,6 +606,7 @@ export function bundleEntryForEmbeddedV8(entryFilePath: string): string {
   collectDeps(absEntry);
 
   let usesMongoAny = false;
+  let usesPgAny = false;
   const chunks: string[] = [];
   for (const filePath of orderedFiles) {
     const src = fs.readFileSync(filePath, "utf8");
@@ -501,6 +614,7 @@ export function bundleEntryForEmbeddedV8(entryFilePath: string): string {
     const stripped = isTs ? stripTypeScriptTypes(src, { mode: "strip" }) : src;
     const rewritten = rewriteLampImports(stripped);
     if (rewritten.usesMongo) usesMongoAny = true;
+    if (rewritten.usesPg) usesPgAny = true;
     let js = rewritten.code;
 
     // Rewrite relative imports to destructure from __lamp_mod_<id>
@@ -553,7 +667,8 @@ export function bundleEntryForEmbeddedV8(entryFilePath: string): string {
   }
 
   const mongoShim = usesMongoAny ? LAMP_MONGO_RUNTIME_SHIM : "";
-  return `// @lamp-bundle\n(async () => {\n${LAMP_RUNTIME_SHIM}\n${mongoShim}\n${chunks.join("\n\n")}\n})()\n`;
+  const pgShim = usesPgAny ? LAMP_PG_RUNTIME_SHIM : "";
+  return `// @lamp-bundle\n(async () => {\n${LAMP_RUNTIME_SHIM}\n${mongoShim}\n${pgShim}\n${chunks.join("\n\n")}\n})()\n`;
 }
 
 /**

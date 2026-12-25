@@ -27,6 +27,7 @@
 #include "core/origin_policy.hpp"
 #include "execution/async_execution_contract.hpp"
 #include "host/lamp_mongo_v8.hpp"
+#include "host/lamp_pg_v8.hpp"
 #include "host/lamp_sanitizer.hpp"
 #include "serialization/serialization_value.hpp"
 #include "telemetry/telemetry_dispatcher.hpp"
@@ -1911,6 +1912,7 @@ private:
                     init_error = "Lamp SDK bootstrap error: " + init_error;
                 } else {
                     mongo_v8::InstallMongoBindings(isolate, context, &mongo_client_);
+                    pg_v8::InstallPgBindings(isolate, context, &pg_registry_);
                     if (!config_.script_source.empty() &&
                         !EvalScript(isolate, context, config_.script_source, config_.script_name, init_error)) {
                         init_error = "Entry script error (" + config_.script_name + "): " + init_error;
@@ -1993,6 +1995,7 @@ private:
                     stop_err
                 );
                 mongo_client_.Disconnect();
+                pg_registry_.EndAll();
                 v8_bridge.reset();
             }
         }
@@ -2007,6 +2010,7 @@ private:
     std::shared_ptr<telemetry::Tracer> tracer_;
     LampV8SchedulerConfig config_;
     db::mongo::MongoClient mongo_client_;
+    db::pg::PgRegistry pg_registry_;
     std::unique_ptr<detail::V8SubtaskIsolatePool> subtask_pool_;
     std::unique_ptr<core::DynamicWorkerPool> subtask_worker_pool_;
 

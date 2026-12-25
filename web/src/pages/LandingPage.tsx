@@ -318,7 +318,7 @@ export function LandingPage() {
             <div className="hero-inner">
               <div className="hero-badge">
                 <LampLogo size={16} />
-                <span>Lamp Framework v0.5.1 · C++20 + Embedded V8 + TypeScript</span>
+                <span>Lamp Framework v0.6.1 · C++20 + Embedded V8 + TypeScript</span>
               </div>
 
               <h1 className="hero-title">
@@ -617,7 +617,7 @@ export function LandingPage() {
               <footer className="site-footer">
                 <div className="footer-left" style={{ display: "flex", alignItems: "center", gap: 8 }}>
                   <LampLogo size={18} />
-                  <span><strong>Lamp Framework</strong> · v0.5.1 · MIT License</span>
+                  <span><strong>Lamp Framework</strong> · v0.6.1 · MIT License</span>
                 </div>
                 <div className="footer-links">
                   <Link to="/docs/concept">Docs</Link>

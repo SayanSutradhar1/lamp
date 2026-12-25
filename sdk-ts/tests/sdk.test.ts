@@ -582,3 +582,22 @@ test("bundleEntryForEmbeddedV8 rewrites lamp-app/db/mongo and strips node:* impo
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("bundleEntryForEmbeddedV8 rewrites lamp-app/db/pg and injects __pgDriver shim", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "lamp-pg-bundle-test-"));
+  try {
+    const entryPath = path.join(tmpDir, "app.ts");
+    fs.writeFileSync(
+      entryPath,
+      `import pg, { Pool } from "lamp-app/db/pg";\nimport { createLampApp } from "lamp-app";\nconst pool = new Pool({ connectionString: "postgres://postgres@127.0.0.1:5432/app" });\nconst app = createLampApp();\nvoid pg; void pool; void app;\n`,
+      "utf8"
+    );
+
+    const bundled = bundleEntryForEmbeddedV8(entryPath);
+    assert.equal(bundled.includes("__pgDriver"), true);
+    assert.equal(bundled.includes("__mongoOdm"), false);
+    assert.equal(bundled.includes("import "), false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

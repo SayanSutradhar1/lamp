@@ -99,7 +99,7 @@ export function DocsPage() {
               <LampLogo size={16} />
             </span>
             <span>Lamp</span>
-            <span className="version-pill">v0.5.1</span>
+            <span className="version-pill">v0.6.1</span>
           </Link>
           <span className="topbar-divider">/</span>
           <span className="topbar-section">

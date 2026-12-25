@@ -69,7 +69,7 @@ export function scaffoldProject(options: ScaffoldOptions): void {
       typecheck: "tsc --noEmit",
     },
     dependencies: {
-      "lamp-app": "^0.5.1",
+      "lamp-app": "^0.6.1",
     },
     devDependencies: {
       "@types/node": "^24.0.0",

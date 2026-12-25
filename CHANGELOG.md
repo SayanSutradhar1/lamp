@@ -2,6 +2,15 @@
 
 All notable changes to the **Lamp** framework are documented in this file.
 
+## [0.6.1] - 2026-12-25
+
+### Added
+- **Native PostgreSQL (`lamp-app/db/pg`):** Zero-dependency C++20 PostgreSQL Wire Protocol v3.0 client (`runtime/db/pg_client.hpp`) and V8 bindings (`host/lamp_pg_v8.hpp`) with Trust, Cleartext, MD5, and SCRAM-SHA-256 authentication, Extended Query (`Parse`/`Bind`/`Describe`/`Execute`/`Sync`), typed OID decoding, connection pooling, and dedicated transaction clients (`Pool`, `Client`, `PoolClient`).
+- **End-to-End & Unit Tests:** Added `runtime/db/tests/pg_test.cpp` (`lamp_pg_test`) and full-stack `sdk-ts/tests/pg_e2e.test.ts` verifying `lamp-app/db/pg` over `LMP1/LCB1` via `lamp_server.exe`.
+
+### Changed
+- Bumped `lamp-app`, `create-lamp-app`, and all `@sayansutradhar1/lamp-app-*` platform packages to `0.6.1`.
+
 ## [0.5.1] - 2026-12-04
 
 ### Added

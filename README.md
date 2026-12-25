@@ -5,7 +5,7 @@
 [![npm lamp-client](https://img.shields.io/npm/v/lamp-client?label=lamp-client)](https://www.npmjs.com/package/lamp-client)
 [![License: MIT](https://img.shields.io/badge/License-MIT-black.svg)](LICENSE)
 
-**Lamp** (`0.5.1`) is a high-performance, operation-oriented backend framework built around a **C++20 native runtime**, an **embedded V8 JavaScript engine**, and a **TypeScript application SDK (`lamp-app`)**.
+**Lamp** (`0.6.1`) is a high-performance, operation-oriented backend framework built around a **C++20 native runtime**, an **embedded V8 JavaScript engine**, and a **TypeScript application SDK (`lamp-app`)**.
 
 📖 **Live Documentation & Website:** https://sayansutradhar1.github.io/lamp/
 
@@ -80,10 +80,11 @@ const user = await client.call("app.users.get", { id: "u_1" });
 
 ---
 
-## Key Features (`0.5.1`)
+## Key Features (`0.6.1`)
 
 - **Two-Layer Registry–Route Architecture:** `createLampRouter` (route manager, target prefixes, arbitrary `nesting`, inherited options) + `createLampRegistry` (business logic keyed by relative suffix) + `app.registerRouter(router, options)`.
 - **Native MongoDB (`lamp-app/db/mongo`):** Zero-Node C++20 BSON binary codec & MongoDB `OP_MSG` connection pool with a Mongoose-compatible `Schema` and `model` API.
+- **Native PostgreSQL (`lamp-app/db/pg`):** Zero-Node C++20 PostgreSQL v3.0 wire protocol client (`Pool`, `Client`, MD5/SCRAM-SHA-256 auth, parameterized Extended Queries, typed OID decoding, and transactions).
 - **Compile-Time & Native Sanitizer (`sanitize`):** Strips unused Node dependencies at build time and provides scoped/parallel V8 context & heap sanitization via `await sanitize(fn, { parallel, reclaimMemory })`.
 - **Scoped Error Handling:** `createErrorHandler(config)` attachable at both registry level and route level with normalization, logging, transforms, and callbacks.
 - **Console Operation Logging:** `log: true` (default) on `createLampApp({ log })` logs operation registrations and invocations; set `log: false` to silence.
